@@ -58,6 +58,9 @@ jobs:
             host: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
     env:
       CARGO_TERM_COLOR: always
       RUSTUP_TOOLCHAIN: stable-${{ matrix.host }}
