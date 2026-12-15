@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workflow:
+    name: Check workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      workspace: ${{ steps.workspace.outputs.present }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint GitHub Actions workflows
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+      - name: Detect Cargo workspace
+        id: workspace
+        run: |
+          if [[ -f Cargo.toml ]]; then
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          elif [[ -n $(git ls-files -- '*.rs' '*/Cargo.toml' 'Cargo.lock') ]]; then
+            echo '::error::Rust project files require a root Cargo.toml'
+            exit 1
+          else
+            echo 'Windows jobs skipped: no Rust workspace yet.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    needs: workflow
+    if: needs.workflow.outputs.workspace == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+            host: x86_64-pc-windows-msvc
+          - arch: ARM64
+            runner: windows-11-arm
+            host: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTUP_TOOLCHAIN: stable-${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install stable Rust
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy
+      - name: Check formatting
+        if: matrix.arch == 'x64'
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build release
+        run: cargo build --release --workspace --locked
