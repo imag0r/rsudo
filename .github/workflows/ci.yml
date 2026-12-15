@@ -18,8 +18,6 @@ jobs:
     name: Check workflows
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    outputs:
-      workspace: ${{ steps.workspace.outputs.present }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,22 +28,9 @@ jobs:
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
-      - name: Detect Cargo workspace
-        id: workspace
-        run: |
-          if [[ -f Cargo.toml ]]; then
-            echo 'present=true' >> "$GITHUB_OUTPUT"
-          elif [[ -n $(git ls-files -- '*.rs' '*/Cargo.toml' 'Cargo.lock') ]]; then
-            echo '::error::Rust project files require a root Cargo.toml'
-            exit 1
-          else
-            echo 'Windows jobs skipped: no Rust workspace yet.' >> "$GITHUB_STEP_SUMMARY"
-          fi
 
   windows:
     name: Windows ${{ matrix.arch }}
-    needs: workflow
-    if: needs.workflow.outputs.workspace == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -79,3 +64,16 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build release
         run: cargo build --release --workspace --locked
+      - name: Test PowerShell integration
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          pwsh -NoProfile -File ./tests/powershell.ps1 -Binary ./target/release/rsudo.exe
+          pwsh -NoProfile -File ./tests/shell.ps1 -Binary ./target/release/rsudo.exe
+      - name: Package portable release
+        run: ./build/package.ps1 -Binary ./target/release/rsudo.exe
+      - name: Upload portable release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rsudo-windows-${{ matrix.arch }}
+          path: target/package/
+          if-no-files-found: error
