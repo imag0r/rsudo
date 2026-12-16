@@ -7,6 +7,15 @@ fn run(args: &[&str]) -> Output {
         .unwrap()
 }
 
+fn run_without_path(args: &[&str]) -> Output {
+    // A third-party dir.exe on the runner's PATH correctly takes precedence.
+    Command::new(env!("CARGO_BIN_EXE_rsudo"))
+        .env_remove("PATH")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
 #[test]
 fn non_interactive_execution_obeys_the_current_token() {
     let status = run(&["status", "--json"]);
@@ -57,6 +66,40 @@ fn incompatible_prompt_flags_fail_before_launch() {
     let result = run(&["-n", "--uac", "whoami"]);
     assert_eq!(result.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&result.stderr).contains("--uac"));
+}
+
+#[test]
+fn cmd_builtin_preserves_dir_switches_and_literal_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = dir.path().join("folder & echo unexpected^ (!)");
+    std::fs::create_dir(&child).unwrap();
+    std::fs::write(child.join("marker.txt"), b"test").unwrap();
+    let mut query = child.into_os_string();
+    query.push("\\");
+    let status: serde_json::Value =
+        serde_json::from_slice(&run(&["status", "--json"]).stdout).unwrap();
+    let mode = if status["elevated"] == true {
+        "-n"
+    } else {
+        "cmd-builtin"
+    };
+    let result = run_without_path(&[mode, "DiR", "/b", query.to_str().unwrap()]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "marker.txt");
+    assert!(result.stderr.is_empty());
+}
+
+#[test]
+fn cmd_builtin_does_not_evaluate_expansions_or_pipelines() {
+    for value in ["%PATH%", "\" & echo unexpected", "a\n& echo unexpected"] {
+        let result = run_without_path(&["cmd-builtin", "dir", value]);
+        assert_eq!(result.status.code(), Some(2), "{value:?}: {result:?}");
+        assert!(result.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("pass shell syntax explicitly"),
+            "{value:?}: {result:?}"
+        );
+    }
 }
 
 #[test]

@@ -10,6 +10,7 @@ mod audit;
 mod auth;
 mod broker;
 mod client;
+mod cmd;
 mod control;
 mod edit;
 mod install;
@@ -29,7 +30,7 @@ mod boundaries;
     override_usage = "rsudo [OPTIONS] [--] [COMMAND [ARG]...]\n       rsudo [OPTIONS] <ACTION>",
     version,
     about,
-    after_help = "Without a command, open the current shell. Without --uac, an unelevated invocation uses the installed rsudo service and asks for your Windows account password."
+    after_help = "Without a command, open the current shell. Standalone CMD builtins such as dir run through cmd.exe when no executable matches. For shell expressions, pass them explicitly (e.g. rsudo cmd /d /c \"dir /b | sort\").\nWithout --uac, an unelevated invocation uses the installed rsudo service and asks for your Windows account password."
 )]
 struct Cli {
     /// Never open an approval or password prompt
@@ -46,7 +47,7 @@ struct Cli {
     #[command(subcommand)]
     action: Option<Action>,
 
-    /// Executable and arguments. Use -- before an executable named like an action
+    /// Executable or CMD builtin and arguments. Use -- before a name that matches an rsudo action
     #[arg(value_name = "COMMAND", trailing_var_arg = true, num_args = 1..)]
     command: Vec<OsString>,
 }
@@ -61,6 +62,11 @@ enum Action {
     BrokerService,
     #[command(hide = true)]
     BrokerHelper { pipe: String },
+    #[command(hide = true)]
+    CmdBuiltin {
+        #[arg(required = true, trailing_var_arg = true, num_args = 1..)]
+        command: Vec<OsString>,
+    },
     /// Show elevation, detected shell and Windows Sudo policy
     Status {
         /// Emit machine-readable status
@@ -122,6 +128,7 @@ fn execute(cli: Cli) -> io::Result<i32> {
             Ok(0)
         }
         Some(Action::BrokerHelper { pipe }) => worker::run(&pipe),
+        Some(Action::CmdBuiltin { command }) => cmd::run(&command),
         Some(Action::Status { json }) => status(json),
         Some(Action::Completions { shell }) => {
             generate(shell, &mut Cli::command(), "rsudo", &mut io::stdout());

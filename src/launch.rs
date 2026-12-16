@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use clap::{Args, ValueEnum};
 use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
 
-use crate::{denied, platform, windows};
+use crate::{cmd, denied, platform, windows};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Shell {
@@ -119,7 +119,21 @@ impl Launch {
         }
         let mut shell_args;
         let (program, args) = match (self.shell, args.split_first()) {
-            (None, Some((program, rest))) => (windows::executable(program)?, rest),
+            (None, Some((program, rest))) => match windows::executable(program) {
+                Ok(path) => (path, rest),
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        && cmd::builtin(program).is_some() =>
+                {
+                    cmd::validate(rest)?;
+                    // The broker carries argv, not a raw command line. Use the
+                    // same launcher in every elevation mode so only cmd sees
+                    // the command string, without Win32 argv quoting applied.
+                    args.insert(0, "cmd-builtin".into());
+                    (env::current_exe()?, args.as_slice())
+                }
+                Err(error) => return Err(error),
+            },
             (shell, _) => {
                 let (program, flags) = shell.unwrap_or_else(Shell::detect).start(self.login)?;
                 shell_args = flags;
